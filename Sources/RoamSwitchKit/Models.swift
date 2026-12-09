@@ -58,6 +58,9 @@ public struct SecurityAuditItem: Codable, Equatable, Sendable {
 public struct SecurityReport: Codable, Equatable, Sendable {
     public let score: Int
     public let grade: String
+    /// The number the `score` is taken over, and how many of those passed. A check that is not applicable, or that could not be measured
+    /// (`SecurityAuditItem.inconclusiveReason`), is left out. Since RoamSwitch 2.0.0 the protections that a settings preset switches are
+    /// counted as well, so `totalChecks` is **not** the number of `items`.
     public let totalChecks: Int
     public let passedChecks: Int
     public let items: [SecurityAuditItem]
@@ -116,6 +119,23 @@ public struct VerifiedSecurityFinding: Codable, Equatable, Sendable {
     public let reason: String
     public let statusText: String
     public let detail: String
+    /// How well the verdict is established (RoamSwitch 1.12.8+): `"verified"` (the check applies and was measured),
+    /// `"false_positive"` (by design it does not apply with the current settings) or `"unverified"` (the probe could not be trusted).
+    /// `nil` on older apps.
+    public let verificationStatus: String?
+    /// One sentence that says why the verdict is what it is. `nil` on older apps.
+    public let rationale: String?
+    /// While a check still fails: the strongest reason it could be benign. A fixed text per check. `nil` otherwise.
+    public let counterEvidence: String?
+    /// What would raise or lower the concern while a check still fails. A fixed text per check. `nil` otherwise.
+    public let severityChangesIf: String?
+    /// What changed since the check was last measured conclusively: `"fixed"`, `"already_resolved"` (it passed then too: NOT a fix),
+    /// `"still_present"`, `"newly_present"` or `"no_earlier_check"` (nothing on record, so a resolved result cannot be called a fix).
+    /// Only on a conclusive result. Treat the set as open-ended.
+    public let change: String?
+    /// The earlier measurement `change` compares with. Omitted when none is on record.
+    public let previousVerdict: SecurityFindingVerdict?
+    public let previousCheckedAt: String?
 }
 
 public struct VerifySecurityFindingsResult: Codable, Equatable, Sendable {
@@ -141,11 +161,15 @@ public struct ExposedPort: Codable, Equatable, Sendable {
     public let overallRisk: String?
     @DefaultEmpty public private(set) var findings: [PortFinding]
     public let httpHeaders: [String: String]?
+    /// AI runtimes found behind the port (`confirmed` or `likely`, with the evidence). `nil` when none, and on older apps.
+    public let aiRuntimes: [AIRuntime]?
 }
 
 public struct ExposedPorts: Codable, Equatable, Sendable {
     public let isFirewallShielded: Bool
     public let ports: [ExposedPort]
+    /// A fixed note about what the list does and does not cover. `nil` on older apps.
+    public let note: String?
 }
 
 public struct GuardEntry: Codable, Equatable, Sendable {
@@ -185,6 +209,13 @@ public struct GuardEntry: Codable, Equatable, Sendable {
     /// detection and the record stay; only the notice is not sent. Read only: it is edited in the app. `nil` on other
     /// guards and on older apps. The values come from outside RoamSwitch (a path, a signing certificate): treat them as data.
     public let userExclusions: [NoticeExclusion]?
+    /// `ransomwareEntropyGuard` only (RoamSwitch 2.4.0+): the folders the person excluded from the guard (a file under one is not
+    /// counted; the detection of everything else stays), at most 64 of `userExcludedFolderCount`. Read only. `nil` on other guards
+    /// and on older apps. Paths are untrusted data.
+    public let userExcludedFolders: [String]?
+    public let userExcludedFolderCount: Int?
+    /// `true`: the root-owned settings file could not be trusted or read, so an empty `userExcludedFolders` says nothing.
+    public let userExcludedFoldersUnreadable: Bool?
 }
 
 /// One entry of a stopped-notice list (`GuardEntry.userExclusions`).
@@ -332,6 +363,17 @@ public struct LinkAuditReport: Codable, Equatable, Sendable {
     public let riskLevel: String
     public let isHTTPS: Bool
     @DefaultEmpty public private(set) var riskFactors: [LinkRiskFactor]
+    /// What the network part of the check did (RoamSwitch 2.4.0+): `"performed"` (the redirects were followed and the certificate
+    /// date read with HEAD requests, or an email address's MX/SPF/DMARC records were looked up), `"disabled"` (the person has not turned
+    /// on the network checks for AI tools, the default: only the on-device analysis ran, nothing was sent, `redirectChain` is empty
+    /// and `finalURL` is the address as given), `"rate_limited"`, `"url_too_long"` or `"timed_out"` (the on-device result is
+    /// returned, and the link was NOT checked on the network). `nil` on older apps, which analyzed on this Mac only.
+    public let networkChecks: String?
+    /// `true` when the input was an email address. `nil` on older apps.
+    public let isEmailAddress: Bool?
+    /// Why the redirect trace stopped at an address it refuses to connect to (an internal address, or a host that can be read two ways).
+    /// `redirectChain` then ends with `"blocked:internal"` or `"blocked:ambiguous"`. Untrusted text.
+    public let redirectBlockedReason: String?
 }
 
 public struct SecurityLogEvent: Codable, Equatable, Sendable {
@@ -358,6 +400,11 @@ public struct ActiveVulnScanFinding: Codable, Equatable, Sendable {
     public let title: String
     public let description: String
     public let recommendation: String
+    /// The probe that produced the finding, and what its positive result proves. `nil` on older apps.
+    public let probeName: String?
+    public let evidenceKind: String?
+    /// When this probe last found the target safe, if it had before (ISO 8601; RoamSwitch 1.17.0+): the finding is new, not a first measurement.
+    public let previouslySafeAt: String?
 }
 
 /// One probe that did NOT produce a finding — either the target was
@@ -386,6 +433,8 @@ public struct ActiveVulnScanResult: Codable, Equatable, Sendable {
     /// predates this field.
     public let inconclusive: [ScanCheckOutcome]?
     public let message: String
+    /// The probes that ran, with their declared side effects and what a positive result proves. `nil` on older apps.
+    public let probesRun: [ProbeDeclaration]?
 }
 
 public struct PackageCveFinding: Codable, Equatable, Sendable {
@@ -396,12 +445,25 @@ public struct PackageCveFinding: Codable, Equatable, Sendable {
     public let fixedVersion: String
     public let summary: String
     public let confidence: String
+    /// Exploit Prediction Scoring (0-1) and its date, whether the CVE is in CISA's Known Exploited Vulnerabilities list, and the
+    /// priority tier RoamSwitch derives from them. `nil` on apps that do not send them.
+    public let epss: Double?
+    public let epssDate: String?
+    public let kev: Bool?
+    public let tier: String?
 }
 
 public struct PackageCveScanResult: Codable, Equatable, Sendable {
     public let mapInstalled: Bool
     public let mapVersion: String
     public let findings: [PackageCveFinding]
+    /// How many findings the person accepted, and how many acceptances expire soon. `nil` on older apps.
+    public let acceptance: VulnerabilityAcceptance?
+    /// `"ok"` or why the Homebrew package list could not be taken. `nil` on older apps.
+    public let homebrewInventory: String?
+    public let packagesChecked: Int?
+    /// The last failure of the CVE map update (one line), if any. Old data stays in use then.
+    public let mapUpdateError: String?
 }
 
 public struct PackageCveLanguageFinding: Codable, Equatable, Sendable {
@@ -412,11 +474,24 @@ public struct PackageCveLanguageFinding: Codable, Equatable, Sendable {
     public let cvssScore: Double
     public let fixedVersion: String
     public let summary: String
+    /// The lockfile the package was found in (untrusted text). `nil` on older apps.
+    public let lockfile: String?
+    public let epss: Double?
+    public let epssDate: String?
+    public let kev: Bool?
+    /// `true`: no fixed version is known.
+    public let unfixed: Bool?
+    public let tier: String?
 }
 
 public struct PackageCveScanLanguagesResult: Codable, Equatable, Sendable {
     public let scannedFolderCount: Int
     public let findings: [PackageCveLanguageFinding]
+    public let acceptance: VulnerabilityAcceptance?
+    /// How many dependencies were read per ecosystem. `nil` on older apps.
+    public let dependencyCountByEcosystem: [String: Int]?
+    /// Ecosystems found in the lockfiles for which RoamSwitch has no CVE map: not checked, which is not the same as clean.
+    @DefaultEmpty public private(set) var ecosystemsWithoutMap: [String]
 }
 
 public struct SecurityLogAudit: Codable, Equatable, Sendable {
@@ -429,6 +504,11 @@ public struct SecurityLogAudit: Codable, Equatable, Sendable {
     public let isClean: Bool
     public let events: [SecurityLogEvent]
     @DefaultEmpty public private(set) var templateAnomalies: [TemplateAnomaly]
+    /// A fixed note on what the scan covers. `nil` on older apps.
+    public let coverageNote: String?
+    /// How much of the requested window was actually read (RoamSwitch 1.14.0+). `nil` on older apps. A `limited`, `timedOut` or `unreadable` read means
+    /// part of the window was not examined: no event then does not mean none happened.
+    public let readStatus: LogReadStatus?
 }
 
 public struct CanaryIncident: Codable, Equatable, Sendable {
@@ -453,6 +533,8 @@ public struct CanaryStatus: Codable, Equatable, Sendable {
     /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
     public let unreadable: Bool?
     public let unreadableMessage: String?
+    /// The processes the RoamSwitch helper is holding paused (SIGSTOP, not ended) after a detection (RoamSwitch 2.4.0+). `nil` on older apps.
+    public let pausedProcesses: PausedProcesses?
 }
 
 public struct PortAnomalyIncident: Codable, Equatable, Sendable {
@@ -472,12 +554,23 @@ public struct PortAnomalyIncidentsSummary: Codable, Equatable, Sendable {
     /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
     public let unreadable: Bool?
     public let unreadableMessage: String?
+    /// Fixed notes about what the incident list and the current port state mean. `nil` on older apps.
+    public let incidentsNote: String?
+    public let currentPortStateNote: String?
 }
 
 /// Mac equivalent of the Linux eBPF Runtime Guard's incident tool — fires
-/// when Apple's own XProtect malware engine convicts a file (this app has no
-/// EndpointSecurity entitlement for raw exec interception), then air-gaps
-/// the network. Scoped to a single latest incident, not a history array.
+/// when Apple's own XProtect malware engine convicts a file (this guard does not
+/// use Endpoint Security), then air-gaps the network. Scoped to a single latest
+/// incident, not a history array.
+///
+/// About Endpoint Security: the `RoamSwitchMCPServer` process this package
+/// launches has no entitlements and no Endpoint Security client, so it sees no
+/// Endpoint Security events itself. The RoamSwitch app ships a separate Endpoint
+/// Security system extension (`RoamSwitchESClient`, with its own entitlement) that
+/// observes events for several guards (since RoamSwitch 2.0.0) and, since 2.2.4, also
+/// answers authorization events. Which guard takes its input from it is in
+/// `GuardEntry.esRoute` / `esRouteReason` / `input`.
 public struct RuntimeThreatStatus: Codable, Equatable, Sendable {
     public let isEnabled: Bool
     public let isIsolated: Bool
@@ -497,8 +590,14 @@ public struct NotificationHistoryEntry: Codable, Equatable, Sendable {
     public let body: String
 }
 
-struct NotificationHistoryWrapper: Codable, Sendable {
-    let notifications: [NotificationHistoryEntry]
+/// The notification history with the read state. `unreadable` is `true` when the stored record could not be read (damaged): an empty list
+/// does NOT mean that nothing was sent.
+public struct NotificationHistory: Codable, Equatable, Sendable {
+    public let notifications: [NotificationHistoryEntry]
+    /// `nil` on apps that do not send it (treated as readable).
+    public let unreadable: Bool?
+    /// In the app's language; present only when `unreadable` is `true`.
+    public let unreadableMessage: String?
 }
 
 // MARK: - audit_secrets
@@ -517,6 +616,8 @@ public struct SecretFinding: Codable, Equatable, Sendable {
 
 public struct SecretAuditResult: Codable, Equatable, Sendable {
     public let findings: [SecretFinding]
+    /// The scan of front-end build output, when the path held one. `nil` otherwise and on older apps.
+    public let buildOutput: FrontendScan?
 }
 
 // MARK: - get_quarantine_status
@@ -533,6 +634,11 @@ public struct QuarantinedFile: Codable, Equatable, Sendable {
 public struct QuarantineStatus: Codable, Equatable, Sendable {
     public let quarantineDirectory: String
     public let files: [QuarantinedFile]
+    /// `true`: the vault could not be listed, so an empty `files` does NOT mean it is empty. `unreadableReason` is a code; the message
+    /// is in the app's language. `nil` when readable, and on older apps.
+    public let unreadable: Bool?
+    public let unreadableReason: String?
+    public let unreadableMessage: String?
 }
 
 // MARK: - get_app_help
@@ -565,6 +671,9 @@ public struct AppHelpResult: Codable, Equatable, Sendable {
     /// Language the knowledge-base content was returned in (e.g. `"ja"`,
     /// `"en"`). `nil` from older RoamSwitch builds.
     public let language: String?
+    /// `true`: no entry contained every word of the query, so these are the closest entries (up to 3): check that they really explain
+    /// what was asked (RoamSwitch 2.2.3+). `nil` for an exact match and on older apps.
+    public let approximate: Bool?
 }
 
 // MARK: - get_incident_timeline
@@ -591,6 +700,19 @@ public struct IncidentTimelineEvent: Codable, Equatable, Sendable {
     public let status: String
     /// ISO 8601
     public let resolvedAt: String?
+    /// A language-independent code with its arguments, for matching the summary. `nil` on older apps.
+    public let summaryCode: SummaryCode?
+    /// The event this one follows from, and the first event of the chain it belongs to.
+    public let parentEventID: String?
+    public let rootEventID: String?
+    /// The evidence bundles captured for the event (RoamSwitch 1.17.2+).
+    public let evidenceRefs: [EvidenceRef]?
+    /// `true`: another detection happened close to this one while the record was blind to it.
+    public let blindNear: Bool?
+    public let sourceAddress: String?
+    public let sshSession: String?
+    /// `true`: the tamper-evident chain breaks at this event.
+    public let chainBreak: Bool?
 }
 
 public struct IncidentTimeline: Codable, Equatable, Sendable {
@@ -598,6 +720,17 @@ public struct IncidentTimeline: Codable, Equatable, Sendable {
     /// Newest first.
     public let events: [IncidentTimelineEvent]
     @DefaultEmpty public private(set) var caveats: [String]
+    /// Events from different sources that belong to one incident, merged. Empty on older apps.
+    @DefaultEmpty public private(set) var incidents: [ReconciledIncident]
+    public let openIncidentCount: Int?
+    /// `"ok"`, `"missing"` or `"unreadable"`: whether the record file could be read. `"unreadable"` means an empty list says nothing.
+    public let recordFile: String?
+    /// The state of the tamper-evident chain of the record, the checks of the evidence bundles, and where the chain ends now (RoamSwitch 1.17.31+ for the chain, 2.0.0+ for `chainHead`).
+    public let chain: IncidentChain?
+    public let evidenceChecks: [EvidenceCheck]?
+    public let evidenceChecksNote: String?
+    public let chainHead: ChainHead?
+    public let chainWitness: String?
 }
 
 // MARK: - get_network_history
@@ -652,4 +785,132 @@ struct DocResourceList: Codable, Sendable {
 
 struct DocResourceReadResult: Codable, Sendable {
     let contents: [DocResourceContent]
+}
+
+/// An AI runtime (local model server, agent) found behind a listening port.
+public struct AIRuntime: Codable, Equatable, Sendable {
+    public let product: String
+    /// `"confirmed"` or `"likely"`.
+    public let confidence: String
+    @DefaultEmpty public private(set) var basis: [String]
+}
+
+public struct ProbeDeclaration: Codable, Equatable, Sendable {
+    public let probeName: String
+    @DefaultEmpty public private(set) var sideEffects: [String]
+    public let evidenceKind: String
+}
+
+public struct VulnerabilityAcceptance: Codable, Equatable, Sendable {
+    public let accepted: Int
+    public let expiringWithin14Days: Int
+    public let expired: Int
+    public let needsAttention: Int
+}
+
+public struct LogReadStatus: Codable, Equatable, Sendable {
+    public let hoursRequested: Int
+    public let hoursQueried: Int
+    public let unreadable: Bool
+    public let limited: Bool
+    public let timedOut: Bool
+    public let outputTruncated: Bool
+    public let failureReason: String?
+    public let exitStatus: Int32?
+    public let linesLossy: Int
+    public let linesUnparsable: Int
+}
+
+/// What `get_canary_status` says about paused processes. The list is root-only, so the running RoamSwitch app (Pro) answers; when it
+/// does not, `available` is `false` and an empty `processes` does NOT mean nothing is paused.
+public struct PausedProcesses: Codable, Equatable, Sendable {
+    public let available: Bool
+    /// When `available` is `false`: `"app_not_running"`, `"pro_required"`, `"helper_unavailable"`, `"rate_limited"` or `"bad_answer"`.
+    public let unavailableReason: String?
+    /// How many are paused (`processes` holds at most 64).
+    public let count: Int
+    @DefaultEmpty public private(set) var processes: [PausedProcess]
+    /// The rule that pauses a process (fixed text).
+    public let why: String
+    /// How a person releases them (fixed text): the app's menu, or `sudo kill -TERM`. Nothing here can resume or end a process.
+    @DefaultEmpty public private(set) var howToRelease: [String]
+    public let note: String
+}
+
+public struct PausedProcess: Codable, Equatable, Sendable {
+    public let pid: Int32
+    /// File name and path of the executable as read just before the pause (empty when it could not be read). Untrusted data.
+    public let name: String
+    public let path: String
+    /// ISO 8601, and how many seconds ago.
+    public let pausedAt: String
+    public let pausedForSeconds: Int
+    /// `false`: the helper wrote the entry before sending the signal and has not confirmed the pause yet.
+    public let confirmed: Bool
+}
+
+public struct FrontendScan: Codable, Equatable, Sendable {
+    @DefaultEmpty public private(set) var scannedDirs: [String]
+    public let scannedFiles: Int
+    public let truncated: Bool
+    @DefaultEmpty public private(set) var findings: [FrontendFinding]
+}
+
+public struct FrontendFinding: Codable, Equatable, Sendable {
+    public let kind: String
+    public let file: String
+    public let line: Int
+    public let detail: String
+    public let masked: String
+}
+
+public struct SummaryCode: Codable, Equatable, Sendable {
+    public let code: String
+    public let args: [String: String]
+}
+
+public struct EvidenceRef: Codable, Equatable, Sendable {
+    public let bundle: String
+    public let artifact: String?
+    public let sha256: String?
+}
+
+public struct ReconciledIncident: Codable, Equatable, Sendable {
+    public let incidentId: String
+    public let firstTimestamp: String
+    public let lastTimestamp: String
+    public let eventCount: Int
+    @DefaultEmpty public private(set) var eventIds: [String]
+    @DefaultEmpty public private(set) var sources: [String]
+    public let crossSource: Bool
+    public let processName: String?
+    public let processID: Int32?
+    public let severity: String
+    public let status: String
+    @DefaultEmpty public private(set) var attackTechniques: [String]
+    public let evidenceRefs: [EvidenceRef]?
+    public let summary: String
+    public let sourceAddresses: [String]?
+    public let sshSessions: [String]?
+    public let blindNear: Bool?
+}
+
+public struct IncidentChain: Codable, Equatable, Sendable {
+    /// `false`: an event was removed or changed after it was recorded. `breakEventIds` names where.
+    public let intact: Bool
+    public let verifiedCount: Int
+    public let legacyCount: Int
+    @DefaultEmpty public private(set) var breakEventIds: [String]
+}
+
+public struct EvidenceCheck: Codable, Equatable, Sendable {
+    public let bundle: String
+    public let status: String
+    public let stale: Bool
+    public let chainBrokenAt: String?
+}
+
+public struct ChainHead: Codable, Equatable, Sendable {
+    public let seq: Int
+    public let chain: String
 }

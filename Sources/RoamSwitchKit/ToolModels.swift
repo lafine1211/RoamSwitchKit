@@ -32,6 +32,10 @@ public struct AgentSetupAuditResult: Codable, Equatable, Sendable {
     @DefaultEmpty public private(set) var unreadableFiles: [String]
     @DefaultEmpty public private(set) var findings: [AgentSetupAuditResultFinding]
     public let baselineAcceptedAt: String?
+    /// Files over the read limits that were skipped, and `true` when the scan stopped at a limit: "no findings" then means the part
+    /// that was read. `nil` on older apps.
+    public let skippedFileCount: Int?
+    public let truncated: Bool?
 }
 
 public struct AgentSetupAuditResultFinding: Codable, Equatable, Sendable {
@@ -56,6 +60,8 @@ public struct ForensicBundleSummary: Codable, Equatable, Sendable {
     public let suspectedPID: Int32?
     public let capturedArtifactCount: Int
     public let skippedArtifactCount: Int
+    /// Whether the bundle still matches the hashes recorded when it was captured. `nil` on older apps.
+    public let integrity: String?
 }
 
 public struct VulnerabilityScanHistory: Codable, Equatable, Sendable {
@@ -84,6 +90,8 @@ public struct HoneytokenStatus: Codable, Equatable, Sendable {
     /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
     public let unreadable: Bool?
     public let unreadableMessage: String?
+    /// How many decoys could be placed and why some were not. `nil` on older apps.
+    public let placement: DecoyPlacement?
 }
 
 public struct HoneytokenEvent: Codable, Equatable, Sendable {
@@ -117,6 +125,10 @@ public struct RansomwareEntropyStatus: Codable, Equatable, Sendable {
     /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
     public let unreadable: Bool?
     public let unreadableMessage: String?
+    /// The programs the person keeps out of the pause (RoamSwitch 2.3.0+). Read only: edited in the app with an administrator password.
+    public let userAllowlist: RansomwareUserAllowlist?
+    /// The folders the person excluded from the guard (RoamSwitch 2.4.0+). Read only.
+    public let userExcludedFolders: RansomwareExcludedFolders?
 }
 
 public struct RansomwareEntropyAlert: Codable, Equatable, Sendable {
@@ -179,6 +191,11 @@ public struct SSHBan: Codable, Equatable, Sendable {
 public struct SensorAuditResults: Codable, Equatable, Sendable {
     public let pairedSensorCount: Int
     @DefaultEmpty public private(set) var results: [SensorAuditResult]
+    /// `true`: a stored record could not be read, so a missing result may exist. `unreadableFiles` names the files. `nil` when readable
+    /// and on older apps.
+    public let unreadable: Bool?
+    public let unreadableMessage: String?
+    public let unreadableFiles: [String]?
 }
 
 public struct SensorAuditResult: Codable, Equatable, Sendable {
@@ -211,6 +228,8 @@ public struct PackageLifecycleScriptScanResult: Codable, Equatable, Sendable {
     @DefaultEmpty public private(set) var findings: [PackageLifecycleScriptFinding]
     public let baselineAcceptedAt: String?
     @DefaultEmpty public private(set) var drift: [PackageInstallDrift]
+    /// Folders that could not be covered by the scan (not listed, or over a limit). A folder here was not checked.
+    @DefaultEmpty public private(set) var uncoveredFolders: [String]
 }
 
 public struct PackageLifecycleScriptFinding: Codable, Equatable, Sendable {
@@ -242,6 +261,8 @@ public struct TyposquatFinding: Codable, Equatable, Sendable {
     public let dependencyName: String
     public let suspectedTarget: String
     public let distance: Int
+    /// The project folder the dependency was found in. `nil` on older apps.
+    public let projectDir: String?
 }
 
 public struct DependencySourceScanResult: Codable, Equatable, Sendable {
@@ -257,6 +278,10 @@ public struct DependencySourceFinding: Codable, Equatable, Sendable {
     public let host: String
     public let scope: String?
     public let packageCount: Int
+    /// For a missing release-age gate: the package manager, the setting that would turn it on, and whether it is set to 0 (off) on purpose.
+    public let manager: String?
+    public let setting: String?
+    public let explicitlyDisabled: Bool?
 }
 
 public struct ExecSearch: Codable, Equatable, Sendable {
@@ -267,6 +292,8 @@ public struct ExecSearch: Codable, Equatable, Sendable {
     @DefaultEmpty public private(set) var events: [ExecEvent]
     public let unavailableReason: String?
     @DefaultEmpty public private(set) var caveats: [String]
+    /// How many runs the matched events stand for (a `repeat` event stands for many). `nil` on older apps.
+    public let matchedRuns: Int?
 }
 
 public struct ExecRecorderState: Codable, Equatable, Sendable {
@@ -278,6 +305,10 @@ public struct ExecRecorderState: Codable, Equatable, Sendable {
     public let malformedLines: UInt64?
     public let alertsRaised: UInt64?
     public let statusUpdatedAt: String?
+    /// `"es"` (the Endpoint Security extension) or `"eslogger"`: where the events come from now. `nil` when not running and on older apps.
+    public let source: String?
+    /// The state of the extension's client for this recorder (an `es_*` reason code), when the app has told. `nil` otherwise.
+    public let endpointSecurity: String?
 }
 
 public struct ExecEvent: Codable, Equatable, Sendable {
@@ -296,6 +327,8 @@ public struct ExecEvent: Codable, Equatable, Sendable {
     public let cdhash: String?
     public let exitStatus: Int32?
     public let dyldInsertLibraries: String?
+    /// Only on an event of kind `"repeat"`: the same command ran again and again less than ten minutes apart. This event is its last run.
+    public let `repeat`: ExecRepeat?
 }
 
 public struct ProcessTree: Codable, Equatable, Sendable {
@@ -332,6 +365,10 @@ public struct RansomwareRecoverySnapshots: Codable, Equatable, Sendable {
     /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
     public let unreadable: Bool?
     public let unreadableMessage: String?
+    /// The vault of copies the Endpoint Security extension keeps of files about to be overwritten (RoamSwitch 2.4.0+). `nil` on older apps.
+    public let vault: VaultSummary?
+    /// Present when the last attempt to take a snapshot failed. A list that is empty or old may be because of this.
+    public let lastSnapshotError: SnapshotError?
 }
 
 public struct RansomwareSnapshot: Codable, Equatable, Sendable {
@@ -367,10 +404,91 @@ public struct DetectionCoverageTechnique: Codable, Equatable, Sendable {
     @DefaultEmpty public private(set) var coveredBy: [String]
     public let blindSpot: String
     public let liveState: String
+    /// Why `liveState` is not just the toggle (an `es_*` or `pro_not_active` style code). `nil` when it is, and on older apps.
+    public let liveStateReason: String?
 }
 
 public struct DetectionCoverageGuardState: Codable, Equatable, Sendable {
     public let id: String
     public let state: String
+    public let reason: String?
 }
 
+public struct DecoyPlacement: Codable, Equatable, Sendable {
+    public let placed: Int
+    public let expected: Int
+    /// Decoys left out because a real file is already there, because it is a special file or a symbolic link is in the way, and
+    /// because the write failed.
+    public let realFilesKept: Int
+    public let specialSkipped: Int
+    public let writeFailed: Int
+    public let at: String
+}
+
+public struct RansomwareUserAllowlist: Codable, Equatable, Sendable {
+    public let count: Int
+    @DefaultEmpty public private(set) var programs: [RansomwareAllowedProgram]
+    @DefaultEmpty public private(set) var recentChanges: [RansomwareAllowlistChange]
+    /// `true`: the list file exists but cannot be trusted. Nothing is excluded while it is.
+    public let unreadable: Bool
+    public let note: String
+}
+
+public struct RansomwareAllowedProgram: Codable, Equatable, Sendable {
+    public let path: String
+    public let name: String
+    public let kind: String
+    public let teamID: String?
+    public let signingID: String?
+    public let addedAt: String
+    public let addedBy: String
+}
+
+public struct RansomwareAllowlistChange: Codable, Equatable, Sendable {
+    public let at: String
+    public let action: String
+    public let name: String
+    public let path: String
+    public let by: String
+}
+
+public struct RansomwareExcludedFolders: Codable, Equatable, Sendable {
+    /// How many folders are listed (`folders` holds at most 64). Absolute paths, untrusted data.
+    public let count: Int
+    @DefaultEmpty public private(set) var folders: [String]
+    /// `true`: the root-owned settings file could not be trusted or read, so an empty `folders` says nothing about what is excluded.
+    public let unreadable: Bool
+    public let note: String
+}
+
+public struct ExecRepeat: Codable, Equatable, Sendable {
+    public let count: Int
+    public let firstTime: String
+    public let lastTime: String
+    @DefaultEmpty public private(set) var runs: [ExecRepeatRun]
+    public let runsOmitted: Int
+}
+
+public struct ExecRepeatRun: Codable, Equatable, Sendable {
+    public let pid: Int32
+    public let ppid: Int32
+    public let time: String
+    public let seq: UInt64
+}
+
+public struct VaultSummary: Codable, Equatable, Sendable {
+    public let running: Bool
+    public let copiesTaken: UInt64
+    public let bytesHeld: UInt64
+    public let capBytes: UInt64
+    public let evicted: UInt64
+    public let skippedOverCap: UInt64
+    public let skippedLowFree: UInt64
+    public let reportedAt: String
+}
+
+public struct SnapshotError: Codable, Equatable, Sendable {
+    public let message: String
+    public let at: String
+    public let consecutiveFailures: Int
+}

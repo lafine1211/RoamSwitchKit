@@ -65,8 +65,11 @@ final class RoamSwitchClientTests: XCTestCase {
         let report = try await client.securityReport()
         XCTAssertGreaterThanOrEqual(report.score, 0)
         XCTAssertGreaterThan(report.totalChecks, 0)
-        XCTAssertEqual(report.totalChecks, report.items.filter { $0.isApplicable }.count)
-        XCTAssertLessThanOrEqual(report.totalChecks, report.items.count)
+        // `totalChecks` is the number the score is taken over. Since RoamSwitch 2.0.0 that also counts the protections a settings preset
+        // switches, and a check that could not be measured (`inconclusiveReason`) is left out, so it is no longer the number of `items`.
+        let measured = report.items.filter { $0.isApplicable && $0.inconclusiveReason == nil }.count
+        XCTAssertGreaterThanOrEqual(report.totalChecks, measured)
+        XCTAssertLessThanOrEqual(report.passedChecks, report.totalChecks)
     }
 
     func testExposedPorts() async throws {
@@ -598,7 +601,7 @@ final class RoamSwitchClientTests: XCTestCase {
         XCTAssertEqual(c.summary.total, 2)
         XCTAssertEqual(c.techniques[0].coveredBy, ["persistenceMonitor"])
         XCTAssertEqual(c.techniques[1].liveState, "not_applicable")
-        XCTAssertEqual(c.guards, [DetectionCoverageGuardState(id: "persistenceMonitor", state: "on")])
+        XCTAssertEqual(c.guards, [DetectionCoverageGuardState(id: "persistenceMonitor", state: "on", reason: nil)])
     }
 
     func testListsTheServerOmitsDecodeToEmpty() throws {
@@ -752,5 +755,62 @@ final class RoamSwitchClientTests: XCTestCase {
         let npm = try decode(NpmAuditSignaturesResult.self, #"{"enabled":false,"message":"off"}"#)
         XCTAssertFalse(npm.enabled)
         XCTAssertNil(npm.exitCode)
+    }
+
+    // MARK: - Tools added in RoamSwitchKit 1.4.0 (integration: skipped when RoamSwitch is not installed)
+
+    func testVPNStatusDoesNotClaimToKnowTheTunnel() async throws {
+        let client = try makeClientOrSkip()
+        let vpn = try await client.vpnStatus()
+        XCTAssertNil(vpn.tunnelUp, "the tunnel state is held by the app, so it is unknown here, not false")
+        XCTAssertFalse(vpn.backend.isEmpty)
+    }
+
+    func testLinkGuardStatus() async throws {
+        let client = try makeClientOrSkip()
+        let status = try await client.linkGuardStatus()
+        XCTAssertTrue(["off", "warn", "block"].contains(status.mode))
+        XCTAssertFalse(status.summary.isEmpty)
+    }
+
+    func testSystemTimelineWithoutASnapshotOfNow() async throws {
+        let client = try makeClientOrSkip()
+        let timeline = try await client.systemTimeline(includeCurrent: false)
+        XCTAssertTrue(["ok", "missing", "unreadable"].contains(timeline.recordFile))
+        XCTAssertNil(timeline.current)
+        XCTAssertEqual(timeline.snapshotCount, timeline.snapshots.count)
+    }
+
+    func testVerifyFim() async throws {
+        let client = try makeClientOrSkip()
+        let fim = try await client.verifyFim()
+        if fim.baselineAvailable { XCTAssertNotNil(fim.criticalPathFim) } else { XCTAssertNil(fim.criticalPathFim) }
+    }
+
+    func testContainerVersionCheckIsNotACleanResultWhenNothingWasChecked() async throws {
+        let client = try makeClientOrSkip()
+        let result = try await client.containerVersionCheck()
+        if !result.available {
+            XCTAssertNil(result.containers)
+            XCTAssertNotNil(result.reason)
+        } else {
+            XCTAssertNotNil(result.containers)
+        }
+    }
+
+    func testNotificationHistoryWithStatusAgreesWithTheListMethod() async throws {
+        let client = try makeClientOrSkip()
+        let withStatus = try await client.notificationHistoryWithStatus()
+        let plain = try await client.notificationHistory()
+        XCTAssertEqual(withStatus.unreadable ?? false, withStatus.unreadableMessage != nil)
+        // The history can change between the two calls (a notification arrives), so only the shape is compared.
+        XCTAssertLessThanOrEqual(abs(withStatus.notifications.count - plain.count), 5)
+    }
+
+    func testAuditURLSafetyTellsWhetherTheNetworkPartRan() async throws {
+        let client = try makeClientOrSkip()
+        let report = try await client.auditURLSafety(url: "https://apple.com.login-verify.xyz")
+        XCTAssertTrue([nil, "disabled", "performed", "rate_limited", "url_too_long", "timed_out"].contains(report.networkChecks), "\(String(describing: report.networkChecks))")
+        if report.networkChecks != "performed" { XCTAssertTrue(report.redirectChain.isEmpty, "nothing was followed") }
     }
 }
