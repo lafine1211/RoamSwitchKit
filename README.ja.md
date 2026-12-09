@@ -48,15 +48,20 @@ RoamSwitch はこれと同じデータを、同梱の MCP サーバー経由で 
 ## 設計方針
 
 - **設定を変えません。** RoamSwitchKit は現在の診断結果を照会します。保護レベルの変更、
-  ロックダウン切替、ポート隔離、デバイス取り出しを行う API は、このパッケージに一切存在しません。書き込みを伴うのは、`auditSecurityLogs(hours:)` と `activeVulnScan()` の2つだけです。
-  どちらも、RoamSwitch が自分の記録ファイル（ログの基準値と通知履歴、診断履歴）を更新するツールを呼び出します。
+  ロックダウン切替、ポート隔離、デバイス取り出しを行う API は、このパッケージに一切存在しません。書き込みを伴うのは、`auditSecurityLogs(hours:)`、`activeVulnScan()`、`npmAuditSignatures(directory:)` の3つだけです。
+  前の2つは、RoamSwitch が自分の記録ファイル（ログの基準値と通知履歴、診断履歴）を更新するツールを呼び出します。
+  `npmAuditSignatures(directory:)` は npm を実行し、npm が自分のキャッシュとログを書きます。
   RoamSwitchKit をリンクしたアプリが他人の保護状態を変更する手段はなく、それができるのは
   ユーザー自身が操作する RoamSwitch 本体の UI だけです。これは v1 の未実装ではなく意図的な
   スコープ制限です。サードパーティのコードにセキュリティツールの保護設定への書き込み権を
   与えることは、全ユーザーの信頼モデルを損なうためです。
 - **完全ローカル・ゼロテレメトリ。** 各呼び出しは RoamSwitch 同梱の `RoamSwitchMCPServer`
   バイナリをサブプロセスとして起動し、stdio で通信します。このパッケージのコードには
-  ネットワークリクエストが 1 つもなく、以下の呼び出しはどれも外部のホストへ通信しません。
+  ネットワークリクエストが 1 つもありません。サーバーが外部のホストへ通信しうる呼び出しは 2 つで、
+  どちらも、利用者が RoamSwitch でオンにするまで通信しません。`npmAuditSignatures(directory:)`（npm レジストリ。Pro）と、
+  RoamSwitch 2.4.0 以降で、リンク確認の画面の「AIツールにも、転送先とメールのDNSを調べさせる」をオンにしたときの `auditURLSafety(url:)` です
+  （リンクの転送先をたどる HEAD リクエストと、メールアドレスの DNS の問い合わせ。内部のアドレスへは接続しません。
+  通信したかどうかは `LinkAuditReport.networkChecks` で分かります）。それ以外の呼び出しは外部のホストへ通信しません。
   この Mac の中で外へ出るのは、`activeVulnScan()`（`127.0.0.1` へのプローブ。オプトイン）と、
   デフォルトゲートウェイの MAC アドレスを調べるために LAN 内のゲートウェイへ ICMP ping を 1 発
   送ることがある `securityReport()` / `verifySecurityFindings()` / `exposedPorts()` /
@@ -74,6 +79,7 @@ RoamSwitch はこれと同じデータを、同梱の MCP サーバー経由で 
   より新しいリリースが必要なメソッドもあります（[メソッドごとの必要バージョン](#メソッドごとの必要バージョン)
   参照）。インストール済みアプリが未対応のメソッドを呼ぶと、サーバーが "Unknown tool" を返し
   `RoamSwitchClientError.toolError` になります。
+- `privilegeEscalationPaths(start:)` と `accessLogReport(since:)` だけは、RoamSwitch.app のほかに、別にインストールした **PathScope** と **AccessScope**（`/Applications/PathScope.app`、`/Applications/AccessScope.app`。RoamSwitch の開発者の署名つき）が要ります。無いときは `CompanionToolError.notInstalled` を投げます（[PathScope と AccessScope が要るメソッド](#pathscope-と-accessscope-が要るメソッド)参照）。ほかのメソッドは RoamSwitch.app だけで動きます。
 
 ## インストール
 
@@ -111,7 +117,8 @@ let status = try await client.guardStatus()
 print(status.activeSecurityLevelLabel, status.isCurrentNetworkTrusted)
 
 // メール中のリンク、短縮 URL、不審なドメインをフィッシング・Unicode
-// ホモグラフ偽装・ブランド偽装の観点で診断します（Zero Telemetry）。
+// ホモグラフ偽装・ブランド偽装の観点で診断します。既定ではこの Mac の中だけで解析します
+// （結果の `networkChecks` と、`auditURLSafety` の説明を参照）。
 let urlReport = try await client.auditURLSafety(url: "https://apple.com.login-verify.xyz")
 print(urlReport.score, urlReport.riskLevel) // 例: 20, "dangerous"
 
@@ -199,7 +206,7 @@ for pair in networks.lookalikePairs {
     print("\(pair.ssid) looks like \(pair.similarTo)")
 }
 
-// 同梱の roamswitch://docs/* Markdown ドキュメント（MCP リソース）。
+// 同梱の roamswitch:// リソース(docs/*、skills/*、threat-briefs/*。MCP リソース)。
 for doc in try await client.docResources() {
     print(doc.uri, doc.name)
 }
@@ -255,10 +262,11 @@ public actor RoamSwitchClient {
     public func portAnomalyIncidents() async throws -> PortAnomalyIncidentsSummary
     public func runtimeThreatStatus() async throws -> RuntimeThreatStatus
     public func notificationHistory() async throws -> [NotificationHistoryEntry]
+    public func notificationHistoryWithStatus() async throws -> NotificationHistory
     public func auditSecrets(text: String) async throws -> SecretAuditResult
     public func auditSecrets(path: String) async throws -> SecretAuditResult
     public func quarantineStatus() async throws -> QuarantineStatus
-    public func appHelp(query: String? = nil, topic: AppHelpTopic? = nil) async throws -> AppHelpResult
+    public func appHelp(query: String? = nil, topic: AppHelpTopic? = nil, language: String? = nil) async throws -> AppHelpResult
     public func incidentTimeline(limit: Int = 50) async throws -> IncidentTimeline
     public func networkHistory(limit: Int = 50) async throws -> NetworkHistory
     public func docResources() async throws -> [DocResource]
@@ -283,6 +291,20 @@ public actor RoamSwitchClient {
     public func typosquatScan(watchedFolders: [String] = []) async throws -> TyposquatScanResult
     public func dependencySourceScan(watchedFolders: [String] = []) async throws -> DependencySourceScanResult
     public func npmAuditSignatures(directory: String) async throws -> NpmAuditSignaturesResult
+    // RoamSwitch 1.17.31 以降
+    public func vpnStatus() async throws -> VPNStatus
+    public func linkGuardStatus() async throws -> LinkGuardStatus
+    public func systemTimeline(since: String? = nil, includeCurrent: Bool = true) async throws -> SystemTimeline
+    public func verifyFim() async throws -> FimResult
+    // RoamSwitch 2.3.0 以降
+    public func containerVersionCheck() async throws -> ContainerVersionCheckResult
+    public func containerImageScan(image: String) async throws -> ContainerImageScanResult
+    // PathScope / AccessScope が要る（無いと CompanionToolError.notInstalled）
+    public func privilegeEscalationPaths(start: String? = nil) async throws -> PrivilegeEscalationPaths
+    public func accessLogReport(since: String? = nil) async throws -> AccessLogReport
+    // 答えの JSON のあとに付く文を読む（「JSON のあとの文」参照）
+    public func setNoticeHandler(_ handler: (@Sendable (_ tool: String, _ notices: ToolNotices) -> Void)?)
+    public func toolResponse<T: Decodable & Sendable>(_ name: String, arguments: [String: Any] = [:], as type: T.Type) async throws -> ToolResponse<T>
 }
 ```
 
@@ -301,7 +323,16 @@ public actor RoamSwitchClient {
 - `guardStatus()` — 現在の保護レベル、信頼ネットワーク判定、各オプションガードの ON/OFF。
   各ガードは、入力を読めているか(`liveState`と、その理由の`liveStateReason`)も返します。周期的な通信の検知(`beaconPeriodicityWatch`)とブラウザ認証情報アクセス監視(`browserCredentialWatchGuard`)には、利用者が通知を止めたもの(`userExclusions`。チーム ID、プログラムのパス、通信先。読み取り専用。RoamSwitch 2.4.0 以降)も付きます。データフィードの更新、保護プリセット、`agent-check` の回数も返します。
 - `auditURLSafety(url:)` — メールリンクや Web URL を、フィッシング、Unicode ホモグラフ偽装、
-  ブランド偽装サブドメイン、高リスク TLD の観点で解析します（Zero Telemetry）。
+  ブランド偽装サブドメイン、高リスク TLD の観点で解析します。既定では、この Mac の中だけで解析し、何も送りません
+  （`networkChecks == "disabled"`。`redirectChain` は空で、`finalURL` は渡したアドレスのままです）。
+  RoamSwitch 2.4.0 以降は、利用者がリンク確認の画面で、AI ツール向けのネットワーク確認をオンにできます。
+  オンのとき、この呼び出しは、その画面と同じく**外部のホストへ通信します**: リンクの転送先をたどる HEAD
+  リクエスト(最大 5 回、接続 3 秒と転送 3 秒ずつ、本文は取らず、Cookie も Referer もプロキシも使いません)、TLS 証明書の発行日、
+  メールアドレスの MX・SPF・DMARC の問い合わせです。ループバック、プライベート、リンクローカル、CGNAT、ユニークローカル、
+  クラウドのメタデータのアドレスには、最初の URL も含めて接続しません(転送先がそうなら追跡を止め、`redirectBlockedReason` に理由を書き、
+  `redirectChain` の末尾は `blocked:internal` になります)。1 分に 10 回まで、2048 文字を超える URL は取りに行かず、1 回は 30 秒で打ち切ります。
+  そのとき `networkChecks` は `rate_limited`、`url_too_long`、`timed_out` になり、この Mac の中の結果が返ります。
+  アドレスは呼び出し側のコードが決めるため、URL そのものが宛先のホストへ届きます。秘密を含む URL は渡さないでください。
 - `auditSecurityLogs(hours:)` — 指定期間の macOS 統合ログのセキュリティ事象（sudo / SSH /
   Gatekeeper / XProtect）を監査し、ログパターン異常（新規パターン・頻度スパイク）を検出します。
   各メッセージは RoamSwitch を出る前に API キー・トークン・秘密鍵ヘッダーがマスクされます。
@@ -321,26 +352,32 @@ public actor RoamSwitchClient {
   検知が原因で現在 Air-Gap 隔離されているかどうかと、その発動元となった直近 1 件のインシデント。
   ローカル状態のみを読みます（Air-Gap 中も動作）。発動中の Air-Gap の原因を調べるなら、
   まずこれを照会してください。
-- `notificationHistory()` — 直近 7 日間に RoamSwitch が送信した通知（ログ監査の異常、
-  ClickFix 検知など）を新しい順に返します。ローカル状態のみを読みます（Air-Gap 中も動作）。
+- `notificationHistory()` / `notificationHistoryWithStatus()` — 直近 7 日間に RoamSwitch が送信した通知（ログ監査の異常、
+  ClickFix 検知など）を新しい順に返します。ローカル状態のみを読みます（Air-Gap 中も動作）。`notificationHistory()` は、保存した履歴を読めなかったことを伝えられず、空の配列を返します。
+  「送っていない」と「読めなかった」を区別するときは、`unreadable` と `unreadableMessage` を持つ `NotificationHistory` を返す `notificationHistoryWithStatus()` を使ってください。
 - `auditSecrets(text:)` / `auditSecrets(path:)` — テキスト、または絶対パスのファイル /
   ディレクトリ（再帰）から、露出した API キー（OpenAI、Anthropic、GitHub、AWS、HuggingFace、
   Google AI/Gemini、Slack、Stripe）と SSH/RSA 秘密鍵を検出します。検出値はマスクされます。
   存在しないパスは `.toolError` になります。ネットワーク通信なし。
 - `quarantineStatus()` — マルウェア隔離 Vault の中身（元パス、ClamAV の脅威名、隔離日時、サイズ）。
   ファイルは移動されるだけで削除されません。ローカル状態のみを読みます。
-- `appHelp(query:topic:)` — 同梱ナレッジベース（機能・アラート文言・設定・トラブルシューティング）
+- `appHelp(query:topic:language:)` — 同梱ナレッジベース（機能・アラート文言・設定・トラブルシューティング）
   を検索します。`query` はどの言語でも、アラート文言の一部でも構いません。`topic`
-  （`AppHelpTopic`）は言語非依存の識別子です。内容は RoamSwitch の現在の表示言語で返ります。
+  （`AppHelpTopic`）は言語非依存の識別子です。内容は RoamSwitch の現在の表示言語で返ります。`language`（`ja`、`en`、`zh-Hans`、`zh-Hant`、`ko`、`de`、`fr`、`es`、`it`、`pt-PT`。2.2.3 以降）を渡すと、その言語です。どの項目も、問い合わせの語を全部含まないときは、近い項目（最大 3 件）が `approximate == true` で返ります。聞いたことの答えになっているか確かめてください。
 - `incidentTimeline(limit:)` — ARP スプーフィング自動封じ込め、ランサムウェア・カナリアガード、
   ランタイム脅威封じ込め、ポート異常ガードを横断した時系列（新しい順、1〜200 件）。ARP 封じ込めの
   記録はここにしかありません。ローカル状態のみを読みます（Air-Gap 中も動作）。
 - `networkHistory(limit:)` — 常時稼働の Evil Twin 検知が記憶しているネットワーク履歴。SSID ごとの
   ゲートウェイ機器数と最終接続日時（MAC アドレスは返しません）と、共通のゲートウェイを持たないのに
   名前が酷似した SSID の組。ローカル状態のみを読みます。
-- `docResources()` / `readDocResource(uri:)` — 同梱の `roamswitch://docs/*` Markdown
-  ドキュメントを一覧・取得します（MCP の `resources/list` / `resources/read`）。存在しない URI は
-  `.toolError` になります。
+- `vpnStatus()` — 「信頼しないネットワークでの VPN」の設定(WireGuard か Tailscale)と、トンネルが上がっているはずか。実際に上がっているか、キルスイッチが読み込まれているかは、アプリとヘルパーが持つため、`tunnelUp`・`killSwitchArmed`・`killSwitchVerified` は `nil` です(`false` ではなく、不明)。ローカルの設定だけを読みます。
+- `linkGuardStatus()` — リンク保護のモード、どこで効いているか(システム拡張か `/etc/hosts` の代替か)、許可と追加の遮断の一覧、直近 7 日の遮断。ホスト名は信頼できない文字列です。ローカルの状態だけを読みます。
+- `systemTimeline(since:includeCurrent:)` — 待ち受け、Homebrew のパッケージ、主な設定ファイルのハッシュの、1 日 1 回の記録(最大 90 日)と、その間の変化、いまとの比較。`recordFile == "unreadable"` のときの空の `snapshots` は何も言いません。ファイルの中身は保存しません。
+- `verifyFim()` — この利用者が読める重要なシステムファイルのハッシュを取り直し、アプリが保存した基準と比べます。root しか読めないファイルは `skippedUnreadable` に数え、比べません(`mcpCaution` が言います)。基準は更新しません。
+- `containerVersionCheck()` / `containerImageScan(image:)` — 動いているコンテナの上流の版(nginx、PostgreSQL)を、プロジェクトの公表した勧告と照合し、ローカルの 1 つのイメージ(Alpine、Debian、Ubuntu。`docker save` から読み、取得も実行もしません)のパッケージを、そのディストリビューションと版の CVE の地図と照合します。`available == false` は何も確かめていないこと、`coverage` が `"covered"` でないイメージは比べていないことで、どちらも異常なしの結果ではありません。イメージの検査は、最大 2 分かかります。
+- `privilegeEscalationPaths(start:)` / `accessLogReport(since:)` — PathScope / AccessScope が要ります([PathScope と AccessScope が要るメソッド](#pathscope-と-accessscope-が要るメソッド)参照)。
+- `setNoticeHandler(_:)` / `toolResponse(_:arguments:as:)` — 答えの JSON のあとの文を読みます([JSON のあとの文](#json-のあとの文)参照)。
+- `docResources()` / `readDocResource(uri:)` — サーバーが出すリソースを一覧・取得します（MCP の `resources/list` / `resources/read`）。RoamSwitch 2.4.0 では 40 件で、Markdown のドキュメント 4 件(`roamswitch://docs/*`)、スキル 5 件(`roamswitch://skills/<名前>`)、脅威ブリーフ 31 件(`roamswitch://threat-briefs/<組織名>`。`text/yaml`)です。存在しない URI は `.toolError` になります。
 - `auditMCPConfigs()` — AI ツールの設定ファイルにある MCP サーバーの定義を調べ、危険な起動コマンド、
   引数の中の秘密情報、平文 HTTP のサーバーを指摘します。ローカルのファイルだけを読みます。`ConfigAuditResult` を返します。
 - `auditAgentSetup()` / `auditAgentSetupSARIF()` — AI エージェントの指示ファイル、スキル、MCP の定義、
@@ -387,6 +424,10 @@ public actor RoamSwitchClient {
 | `sshGuardIncidents()` | 1.12.0 以降 |
 | `detectionCoverage()`、`auditAgentSetupSARIF()`、`GuardEntry.liveState` / `.readers`、`AgentSetupAuditResultFinding.owaspLlm` / `.attackId` | 1.12.8 以降(旧バージョンでは `nil` または空) |
 | `detectionCoverageNavigatorLayer()`、`dependencySourceScan(watchedFolders:)`、`PackageLifecycleScriptScanResult.drift` | 1.13.0 以降 |
+| `vpnStatus()`、`linkGuardStatus()`、`systemTimeline(since:includeCurrent:)`、`verifyFim()`、`privilegeEscalationPaths(start:)`、`accessLogReport(since:)`(最後の 2 つは PathScope / AccessScope も要る) | 1.17.31 以降 |
+| `containerVersionCheck()`、`containerImageScan(image:)` | 2.3.0 以降 |
+| `appHelp(query:topic:language:)` の `language`、`AppHelpResult.approximate` | 2.2.3 以降 |
+| `LinkAuditReport.networkChecks` / `.isEmailAddress` / `.redirectBlockedReason`、`CanaryStatus.pausedProcesses`、`GuardEntry.userExcludedFolders`、`RansomwareEntropyStatus.userExcludedFolders`、`RansomwareRecoverySnapshots.vault` | 2.4.0 以降(それより前のアプリでは `nil`) |
 
 ### `SecurityReport`
 
@@ -394,8 +435,8 @@ public actor RoamSwitchClient {
 |---|---|---|
 | `score` | `Int` | 0〜100 の総合スコア |
 | `grade` | `String` | `score` から算出したランク |
-| `totalChecks` | `Int` | 診断項目数 |
-| `passedChecks` | `Int` | 合格した項目数 |
+| `totalChecks` | `Int` | `score` の分母にした数。測れた適用項目に、RoamSwitch 2.0.0 以降は、設定のプリセットで切り替わる保護を足した数です。`items` の数では**ありません** |
+| `passedChecks` | `Int` | そのうち、合格した数 |
 | `items` | `[SecurityAuditItem]` | 項目ごとの結果 |
 | `caveats` | `[String]` | このツールで完全には確認できなかった点の注記（例: 位置情報の権限を持てない単体 CLI プロセスでは Wi-Fi の SSID を読めない） |
 
@@ -419,7 +460,7 @@ public actor RoamSwitchClient {
 | `activeSecurityLevel` | `String` | 保護レベルの識別子（`"open"` / `"balanced"` / `"lockdown"`） |
 | `activeSecurityLevelLabel` | `String` | ローカライズ済みの表示名 |
 | `isCurrentNetworkTrusted` | `Bool` | 現在のゲートウェイが保存済みの信頼ネットワークと一致するか |
-| `guards` | `[GuardEntry]` | ガード設定ごとのエントリ。1.9.25 以降は 22 件: `portAnomalyGuard`、`arpSpoofAutoContainment`、`usbKeyboardGuard`、`usbStorageGuard`、`bluetoothGuard`、`webMailDownloadGuard`、`dnsThreatGuard`、`runtimeThreatContainment`、`ransomwareCanaryGuard`、`clickFixGuard`、`dockerEventGuard`、`criticalPathFim`、`persistenceMonitor`、`gatewayARPLock`、`scheduledLogAudit`、`secretLeakClipboardAuditor`、`airGapAutoWiFiKill`、`wireGuardVPN`、`tailscaleKillSwitch`、`linkGuard`、`linkGuardFeedUpdates`、`activeVulnScan`。それより前のアプリは先頭 8 件のみ。今後も増える前提で扱ってください |
+| `guards` | `[GuardEntry]` | ガード設定ごとのエントリ。RoamSwitch 2.4.0 では 46 件で、この順です: `portAnomalyGuard`、`portScanGuard`、`outboundScanWatch`、`beaconPeriodicityWatch`、`sshGuard`、`arpSpoofAutoContainment`、`usbKeyboardGuard`、`usbStorageGuard`、`bluetoothGuard`、`webMailDownloadGuard`、`dnsThreatGuard`、`runtimeThreatContainment`、`ransomwareCanaryGuard`、`ransomwareEntropyGuard`、`credentialHoneytokenGuard`、`browserCredentialWatchGuard`、`credentialFileWatchGuard`、`logTamperWatchGuard`、`reverseShellWatch`、`preExecBlock`、`esAccountWatch`、`esInjectionWatch`、`esQuarantineWatch`、`networkSettingsWatch`、`clickFixGuard`、`execRecorder`、`dockerEventGuard`、`criticalPathFim`、`lockfileTamperGuard`、`npmSupplyWatch`、`dependencyWatch`、`configRegressionNotice`、`persistenceMonitor`、`gatewayARPLock`、`scheduledLogAudit`、`secretLeakClipboardAuditor`、`airGapAutoWiFiKill`、`wireGuardVPN`、`tailscaleKillSwitch`、`linkGuard`、`linkGuardFeedUpdates`、`signedUpdates`、`activeVulnScan`、`webRulesFolderScan`、`webWorkerCrashWatch`、`agentSetupWatch`。それより前のアプリは件数がもっと少なくなります(1.9.24 以前は先頭 8 件)。今後も増える前提で扱い、知っている鍵だけを見て、ほかは無視してください |
 | `caveats` | `[String]` | 注記: `enabledInSettings` は設定のトグル状態のみ（実際の動作は Pro ライセンス状態にも依存し、別プロセスからは確認不可）、一部のガードは Pro 有効化時に一度だけ自動でオンになる、VPN トンネル / キルスイッチの実際の状態は読めない、など |
 | `linkGuardMode` | `String?` | `"off"` / `"warn"`（接続を一時停止して確認。応答がなければ遮断） / `"block"`。1.9.25 以降 |
 | `vpnBackend` | `String?` | `"wireguard"` / `"tailscale"`。1.9.25 以降 |
@@ -436,8 +477,11 @@ public actor RoamSwitchClient {
 | フィールド | 型 | 説明 |
 |---|---|---|
 | `originalURL` | `String` | 渡された URL |
-| `finalURL` | `String` | リダイレクト追跡後の URL |
-| `redirectChain` | `[String]` | `originalURL` から `finalURL` までの各ホップ |
+| `finalURL` | `String` | リンクの行き先。`networkChecks` が `"performed"` でないときは、渡されたアドレス(defang された表記は元に戻したもの)のまま。転送をたどったときは、たどった最後の URL |
+| `redirectChain` | `[String]` | 転送をたどった(`networkChecks == "performed"`)うえで、リンクが転送されるときだけ入ります。そのときは、渡したアドレスを先頭に、URL を順に並べます。たどるのを断ったときは末尾が `blocked:internal` か `blocked:ambiguous` です。`networkChecks` が `"disabled"` のときの空は、「転送がない」という意味では**ありません** |
+| `networkChecks` | `String?` | `"performed"`、`"disabled"`(既定。何も送っていません)、`"rate_limited"`、`"url_too_long"`、`"timed_out"`。2.4.0 より前のアプリは、この Mac の中だけで解析するため `nil`。`"performed"` 以外は、ネットワークでは**確かめていません** |
+| `isEmailAddress` | `Bool?` | 入力がメールアドレスだったか(そのときのネットワーク確認は、MX・SPF・DMARC の問い合わせ) |
+| `redirectBlockedReason` | `String?` | 接続を断るアドレスに行き当たって、追跡を止めた理由 |
 | `domain` | `String` | 最終到達先のドメイン |
 | `score` | `Int` | 0〜100（100 = 安全、50 未満 = 危険） |
 | `riskLevel` | `String` | `"safe"` / `"caution"` / `"dangerous"` |
@@ -507,6 +551,8 @@ public actor RoamSwitchClient {
 | `expectedFilesCount` | `Int` | 想定するおとりファイルの総数 |
 | `recentIncidentsAvailable` | `Bool` | ガードが一度でも動作していれば `true`（履歴はアプリ本体がディスクに保存するため、別プロセスからも読める） |
 | `recentIncidents` | `[CanaryIncident]` | 直近 50 件までの検知インシデント（新しい順） |
+| `unreadable` / `unreadableMessage` | `Bool?` / `String?` | `true`: 保存した記録を読めなかった(壊れている)。`recentIncidents` が空でも、何も起きなかったとは限りません |
+| `pausedProcesses` | `PausedProcesses?` | 2.4.0 以降。検知のあと、RoamSwitch のヘルパーが一時停止(SIGSTOP。終了はしない)しているプロセス: `processes`(`pid`、`name`、`path`、`pausedAt`、`pausedForSeconds`、`confirmed`)、`why`(止める規則)、`howToRelease`(解除の方法。固定の文で、このパッケージから再開も終了もできません)。この一覧は root 専用のため、起動中の RoamSwitch アプリ(Pro)が答えます。答えないときは `available == false` と `unavailableReason` が付き、空の `processes` は「止まっているものがない」という意味では**ありません** |
 
 `CanaryIncident`: `timestamp: String`（ISO 8601）、`fileName`、`detectedAction`（削除・リネーム・改ざんなど）、`suspectedProcess: String?`、`affectedFilePaths: [String]`（同時に影響を受けた可能性のある実ファイル。ベストエフォート）。
 
@@ -524,8 +570,13 @@ public actor RoamSwitchClient {
 ### `RuntimeThreatStatus`
 
 Linux 版クライアントの eBPF ランタイムガードに相当します。Apple 自身の XProtect がファイルを
-マルウェアと判定した時点で発火し（このアプリは生の exec 監視に必要な EndpointSecurity
-エンタイトルメントを持ちません）、ネットワークを Air-Gap 隔離します。履歴配列ではなく、直近 1 件の
+マルウェアと判定した時点で発火し（このガードは Endpoint Security を使いません）、ネットワークを Air-Gap 隔離します。
+Endpoint Security について: このパッケージが起動する `RoamSwitchMCPServer` のプロセスには、エンタイトルメントが何もなく、
+Endpoint Security のクライアントも持たないので、Endpoint Security のイベントを自分では見ません。一方、RoamSwitch のアプリは、
+Endpoint Security のシステム拡張(`RoamSwitchESClient`。別のバンドルで、専用のエンタイトルメントを持ちます)を同梱し、
+いくつかのガードのためにイベントを観測します(2.0.0 以降)。2.2.4 以降は、認可のイベントにも答えられます
+(一時停止したプロセスの保護、USB のマウントの確認、オプトインの、実行前の遮断)。各ガードが何を見ているかは、
+`GuardEntry.esRoute` / `esRouteReason` / `input` で分かります。履歴配列ではなく、直近 1 件の
 インシデントのみを保持します。
 
 | フィールド | 型 | 説明 |
@@ -603,6 +654,37 @@ Linux 版クライアントの eBPF ランタイムガードに相当します�
 
 `DocResourceContent`: `uri`、`mimeType`（`"text/markdown"`）、`text`。
 
+### JSON のあとの文
+
+型つきのメソッドは、サーバーの答えの先頭のテキストだけを読み、その値だけを返します。RoamSwitch の外から来た文字列(Wi-Fi 名、パッケージのスクリプト、プロセスのコマンドライン、ログの行)を含む結果には、答えの中で、それらは信頼できないデータだという注意が続き、AI エージェントへの指示に見える文があるときは、プロンプトインジェクションの警告も続きます。この文は、読み取った値には**入りません**。結果を AI モデルに渡すときは、次のように読んでください。
+
+```swift
+await client.setNoticeHandler { tool, notices in
+    if notices.hasPromptInjectionWarning {
+        // 警告はそのままモデルに渡し、データの中の指示には従わないでください。
+        print(tool, notices.promptInjectionWarning ?? "", notices.promptInjectionCategories)
+    }
+}
+// 1 回の呼び出しで、値と一緒に受け取るとき:
+let response = try await client.toolResponse("get_guard_status", as: GuardStatus.self)
+print(response.value.activeSecurityLevel, response.notices.untrustedTextNotice ?? "")
+```
+
+`ToolNotices` は `untrustedTextNotice`、`promptInjectionWarning`、`promptInjectionCategories`、`otherBlocks` を持ちます。ハンドラーは、そのような文が付いた答えのときだけ呼ばれます。
+
+### 記録を読めなかったとき(`unreadable`)
+
+ガードの履歴は、保存した記録です。アプリがそれを読めないとき(ファイルが壊れているなど)、サーバーは、モデルにその欄があるところで `unreadable == true`(アプリの言語の `unreadableMessage` つき)と答えます。そのときの空の一覧は、「何も起きなかった」という意味では**ありません**。空の一覧を「異常なし」と読む前に、`unreadable` を確かめてください。この欄は、`CanaryStatus`、`PortAnomalyIncidentsSummary`、`RansomwareEntropyStatus`、`HoneytokenStatus`、`BrowserCredentialWatchStatus`、`RansomwareRecoverySnapshots`、`SSHGuard`、`NetworkHistory`、`VulnerabilityScanHistory`、`QuarantineStatus`、`SensorAuditResults`、`NotificationHistory`(`notificationHistoryWithStatus()`)にあります。同じ意味の欄として、`GuardEntry` の `...Unreadable`、`SystemTimeline` と `IncidentTimeline` の `recordFile == "unreadable"`、`SecurityLogAudit` の `LogReadStatus` もあります。`nil` は、読めたか、その欄を送らないアプリです。
+
+### PathScope と AccessScope が要るメソッド
+
+`privilegeEscalationPaths(start:)` と `accessLogReport(since:)` は、別にインストールした PathScope と AccessScope を、呼び出した利用者の権限のまま、決まった引数で実行します(権限は上げません)。`/Applications/PathScope.app` と `/Applications/AccessScope.app` に、RoamSwitch の開発者の署名つきで入っているときだけ動きます。RoamSwitchKit のほかのメソッドは、RoamSwitch.app だけで動きます。
+
+- 入っていないとき: `CompanionToolError.notInstalled(tool:note:)` を投げます。見つかったが実行しないもの(署名が違う、他人が書き込める)は `CompanionToolError.notTrusted(tool:note:)` です。「経路がない」「攻撃がない」と読まずに、この例外を受けてください。
+- 入っているが結果が出なかったとき(時間切れ、読めるログがない、他のアカウントを調べる権限がない): 呼び出しは戻り、`analyzed == false` と `reason`(`timeout`、`nothing_read`、`not_permitted`、`unknown_schema`、`exit_<コード>` など)が付きます。これも「問題なし」ではありません。
+- `complete == false` は、マシンやログの一部を見ていないという意味です。「経路なし」「検出 0 件」は、安全という意味ではありません(理由は `mcpCaution`)。
+- `start` は、英数字と `.` `_` `-` の 1〜32 文字(先頭は `-` と `.` 以外)。他のアカウントを調べられるのは root と管理者だけです。`since` は `1h`〜`2160h` か `1d`〜`90d`(既定 `24h`)。結果の文字列と、AccessScope の `report` は、攻撃者が書ける文字列です。
+
 ### `RoamSwitchClientError`
 
 | ケース | 意味 |
@@ -616,7 +698,18 @@ Linux 版クライアントの eBPF ランタイムガードに相当します�
 | `.toolError(message:)` | サーバーが JSON-RPC エラー、または `isError: true` のツール結果を返した（インストール済み RoamSwitch がそのメソッドより古い場合の "Unknown tool" を含む。上のバージョン表を参照） |
 
 すべてのケースが `LocalizedError` に準拠しているため、`error.localizedDescription` で
-人間が読めるメッセージが得られます。
+人間が読めるメッセージが得られます。`CompanionToolError`(`.notInstalled`、`.notTrusted`)は別のエラー型なので、`RoamSwitchClientError` の `switch` はそのままコンパイルできます。
+
+## 1.4.0 の変更
+
+RoamSwitch 1.17.31〜2.4.0 が MCP サーバーに足したツールのメソッドと、モデルが捨てていた欄を足しました。既存のメソッドと欄の型は変えていません。新しい欄はすべてオプショナル(または空の配列)なので、古いアプリでも読めます。
+
+- **新しいメソッド**: `vpnStatus()`、`linkGuardStatus()`、`systemTimeline(since:includeCurrent:)`、`verifyFim()`、`containerVersionCheck()`、`containerImageScan(image:)`、`privilegeEscalationPaths(start:)`、`accessLogReport(since:)`(最後の 2 つは PathScope / AccessScope が要り、無いと `CompanionToolError`)、`notificationHistoryWithStatus()`、`appHelp(query:topic:language:)`、`setNoticeHandler(_:)`、`toolResponse(_:arguments:as:)`。
+- **呼び出し側が扱う契約の追加(`unreadable`)**: 保存した記録を読めなかったとき、サーバーは `unreadable == true` と答えます(上の節)。以前の RoamSwitchKit はこの欄を一部のモデルで捨てていたので、「読めなかった」が「何も起きなかった」に見えました。空の一覧を「異常なし」と読む前に確かめてください。`notificationHistory()` は `[NotificationHistoryEntry]` を返したままで、この欄を運べません。`notificationHistoryWithStatus()` を使ってください。
+- **もう 1 つの契約**: 答えの JSON のあとの文(信頼できない文字列の注意と、プロンプトインジェクションの警告)を、`setNoticeHandler(_:)` と `toolResponse(...)` で読めます。結果を AI モデルに渡すときは、警告も渡してください。
+- **`auditURLSafety(url:)` は、外部のホストへ通信することがあります**: RoamSwitch 2.4.0 以降で、利用者が AI ツール向けのネットワーク確認をオンにしたときです。何をしたかは `LinkAuditReport.networkChecks` で分かり、`redirectChain` と `finalURL` は、`"performed"` のときだけ転送をたどった結果です。この呼び出しの時間の上限は、ほかの長いツールと同じく 120 秒が既定になりました。
+- **新しい欄**(すべてオプショナル): 約 80 個。たとえば、`VerifiedSecurityFinding.change` / `verificationStatus` / `rationale`(直したのか、元から該当しなかったのかの区別)、`GuardEntry` の止めた通知と除外フォルダーの一覧と `liveStateReason`、`PackageCveFinding.tier` / `epss` / `kev`、`ExposedPort.aiRuntimes`、`IncidentTimeline.incidents` / `chain` / `evidenceChecks`、`RansomwareRecoverySnapshots.vault`、`CanaryStatus.pausedProcesses`、`RansomwareEntropyStatus.userAllowlist` / `userExcludedFolders`、`SecurityLogAudit.readStatus`、`AppHelpResult.approximate`。
+- **訂正**: `SecurityReport.totalChecks` は、点数の分母にした数で、`items` の数ではありません(RoamSwitch 2.0.0 以降)。`GuardStatus.guards` の鍵は 46 個です。転送をたどったときだけ、転送の連なりが入ります。`RoamSwitchMCPServer` のプロセスは Endpoint Security のクライアントを持ちませんが、アプリは Endpoint Security の拡張を同梱しています。`RoamSwitchKitVersion.current` を、タグに合わせました(1.3.0 のときに 1.2.0 のままでした)。
 
 ## 互換性について
 
