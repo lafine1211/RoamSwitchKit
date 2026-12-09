@@ -60,6 +60,10 @@ public struct ForensicBundleSummary: Codable, Equatable, Sendable {
 
 public struct VulnerabilityScanHistory: Codable, Equatable, Sendable {
     @DefaultEmpty public private(set) var probes: [ActiveVulnScanProbeStatus]
+    /// `true`: the stored record could not be read (damaged), so an empty list does NOT mean that nothing happened.
+    /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
+    public let unreadable: Bool?
+    public let unreadableMessage: String?
 }
 
 public struct ActiveVulnScanProbeStatus: Codable, Equatable, Sendable {
@@ -76,6 +80,10 @@ public struct HoneytokenStatus: Codable, Equatable, Sendable {
     public let isEnabled: Bool
     public let recentEventsAvailable: Bool
     @DefaultEmpty public private(set) var recentEvents: [HoneytokenEvent]
+    /// `true`: the stored record could not be read (damaged), so an empty list does NOT mean that nothing happened.
+    /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
+    public let unreadable: Bool?
+    public let unreadableMessage: String?
 }
 
 public struct HoneytokenEvent: Codable, Equatable, Sendable {
@@ -89,6 +97,10 @@ public struct BrowserCredentialWatchStatus: Codable, Equatable, Sendable {
     public let isEnabled: Bool
     public let recentEventsAvailable: Bool
     @DefaultEmpty public private(set) var recentEvents: [BrowserCredentialEvent]
+    /// `true`: the stored record could not be read (damaged), so an empty list does NOT mean that nothing happened.
+    /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
+    public let unreadable: Bool?
+    public let unreadableMessage: String?
 }
 
 public struct BrowserCredentialEvent: Codable, Equatable, Sendable {
@@ -101,6 +113,10 @@ public struct RansomwareEntropyStatus: Codable, Equatable, Sendable {
     public let isEnabled: Bool
     public let recentAlertsAvailable: Bool
     @DefaultEmpty public private(set) var recentAlerts: [RansomwareEntropyAlert]
+    /// `true`: the stored record could not be read (damaged), so an empty list does NOT mean that nothing happened.
+    /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
+    public let unreadable: Bool?
+    public let unreadableMessage: String?
 }
 
 public struct RansomwareEntropyAlert: Codable, Equatable, Sendable {
@@ -124,6 +140,10 @@ public struct SSHGuard: Codable, Equatable, Sendable {
     @DefaultEmpty public private(set) var activeBans: [SSHBan]
     public let sessionsNote: String
     @DefaultEmpty public private(set) var recentSessions: [SSHSession]
+    /// `true`: the stored record could not be read (damaged), so an empty list does NOT mean that nothing happened.
+    /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
+    public let unreadable: Bool?
+    public let unreadableMessage: String?
 }
 
 public struct SSHGuardIncident: Codable, Equatable, Sendable {
@@ -308,6 +328,10 @@ public struct RansomwareRecoverySnapshots: Codable, Equatable, Sendable {
     public let recommendedSnapshotId: String?
     @DefaultEmpty public private(set) var snapshots: [RansomwareSnapshot]
     @DefaultEmpty public private(set) var notes: [String]
+    /// `true`: the stored record could not be read (damaged), so an empty list does NOT mean that nothing happened.
+    /// `nil` when readable, and on apps that do not send it. `unreadableMessage` is in the app's language.
+    public let unreadable: Bool?
+    public let unreadableMessage: String?
 }
 
 public struct RansomwareSnapshot: Codable, Equatable, Sendable {

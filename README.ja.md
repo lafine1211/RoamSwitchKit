@@ -299,6 +299,7 @@ public actor RoamSwitchClient {
   公開されているものは常に完全監査されます。`includeLocalOnly: true` を渡すと localhost 限定
   ポートも含めます（こちらは時間のかかる個別監査なしで返ります）。
 - `guardStatus()` — 現在の保護レベル、信頼ネットワーク判定、各オプションガードの ON/OFF。
+  各ガードは、入力を読めているか(`liveState`と、その理由の`liveStateReason`)も返します。周期的な通信の検知(`beaconPeriodicityWatch`)とブラウザ認証情報アクセス監視(`browserCredentialWatchGuard`)には、利用者が通知を止めたもの(`userExclusions`。チーム ID、プログラムのパス、通信先。読み取り専用。RoamSwitch 2.4.0 以降)も付きます。データフィードの更新、保護プリセット、`agent-check` の回数も返します。
 - `auditURLSafety(url:)` — メールリンクや Web URL を、フィッシング、Unicode ホモグラフ偽装、
   ブランド偽装サブドメイン、高リスク TLD の観点で解析します（Zero Telemetry）。
 - `auditSecurityLogs(hours:)` — 指定期間の macOS 統合ログのセキュリティ事象（sudo / SSH /

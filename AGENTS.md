@@ -101,6 +101,7 @@ public actor RoamSwitchClient {
 | `sshGuardIncidents` | 1.12.0+ |
 | `detectionCoverage`, `auditAgentSetupSARIF`, `GuardEntry.liveState`/`.readers`, `AgentSetupAuditResultFinding.owaspLlm`/`.attackId` | 1.12.8+ (`nil` / empty on older apps) |
 | `detectionCoverageNavigatorLayer`, `dependencySourceScan`, `PackageLifecycleScriptScanResult.drift` | 1.13.0+ |
+| `GuardEntry.userExclusions`/`.userExclusionCount`/`.userExclusionsUnreadable` on `beaconPeriodicityWatch` and `browserCredentialWatchGuard`, `.liveStateReason`/`.liveStateDetail`/`.esRoute`/`.esRouteReason`/`.input`, `GuardStatus.feedUpdates`/`.preset`/`.agentCheck`, `GuardReaderHealth.scopeLimited`/`.readLimited`/`.readLimitedAt`/`.skippedSamples`/`.lastDropAt`, and the `unreadable`/`unreadableMessage` flag of the stored-record statuses | `userExclusions` for the two guards: macOS 2.4.0+. The other fields were already sent by earlier apps; each is `nil` where an app does not send it (never force-unwrap) |
 
 `timeout` is a per-call wall-clock ceiling (default 30s). If RoamSwitchMCPServer
 doesn't answer in time it is terminated and the call throws
@@ -225,6 +226,9 @@ public struct GuardStatus: Codable, Equatable, Sendable {
     public let dnsThreatGuardScope: String?        // "awayOnly" | "always"
     public let isolatedDevPorts: [Int]?
     public let usbStorageAllowedVolumeCount: Int?
+    public let feedUpdates: [FeedUpdate]?          // when each signed data feed last updated, and its last failure; nil on older apps
+    public let preset: ProtectionPresetStatus?     // the protection preset in force (Pro): selected / matches / lockedByLicense / differsFromSelected
+    public let agentCheck: AgentCheckCounter?      // what the agent-check PreToolUse hook judged, per UTC day; nil when not read
 }
 
 // guards keys (1.3.0+): portAnomalyGuard, arpSpoofAutoContainment, usbKeyboardGuard, usbStorageGuard,
@@ -236,6 +240,25 @@ public struct GuardEntry: Codable, Equatable, Sendable {
     public let key: String
     public let enabledInSettings: Bool
     public let usingDefault: Bool?                 // true = never toggled (value is the built-in default); nil before 1.9.25
+    public let liveState: String?                  // "on" | "off" | "partial" | "unknown" (can the guard see its input); nil before 1.12.8
+    public let readers: [GuardReaderHealth]?       // counted record per input; nil before 1.12.8
+    public let liveStateReason: String?            // why liveState is not just the readers: pro_not_active, helper_not_connected, system_extension_not_approved, ... (open-ended)
+    public let liveStateDetail: String?
+    public let esRoute: String?                    // "es" | "fallback" for a guard that can use the Endpoint Security extension
+    public let esRouteReason: String?
+    public let input: String?                      // "endpoint_security" | "fallback:<es_* reason>" | "unsupported_os:<version>"
+    public let userExclusionCount: Int?            // size of the person's stopped-notice list (2.4.0+: beaconPeriodicityWatch, browserCredentialWatchGuard; also ransomwareEntropyGuard)
+    public let userExclusionsUnreadable: Bool?     // true = the list could not be read, so an empty list says nothing
+    public let userExclusions: [NoticeExclusion]?  // read only; edited in the app, never through MCP (2.4.0+)
+}
+
+/// One entry of a stopped-notice list. The detection and the record stay; only the notice is not sent.
+public struct NoticeExclusion: Codable, Equatable, Sendable {
+    public let kind: String                        // "teamID" | "path" | "destination" (destination: periodic connections only)
+    public let value: String                       // untrusted data: a Team ID, an absolute path, or host[:port]
+    public let program: NoticeExclusionProgram?    // only for "destination": stops only that program's connections to it
+    public let developerName: String?              // display only, never used to match
+    public let addedAt: String                     // ISO 8601 UTC
 }
 ```
 

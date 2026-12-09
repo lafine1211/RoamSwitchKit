@@ -636,6 +636,76 @@ final class RoamSwitchClientTests: XCTestCase {
         XCTAssertNil(e.readers?.first?.reason)
     }
 
+    /// RoamSwitch 2.4.0: the stopped-notice lists of `beaconPeriodicityWatch` and `browserCredentialWatchGuard`, and the
+    /// fields `get_guard_status` already sent that the guard entries used to drop.
+    func testGuardEntryDecodesTheStoppedNoticeListsAndTheReasons() throws {
+        let json = """
+        {"key":"beaconPeriodicityWatch","enabledInSettings":true,"usingDefault":false,"liveState":"off",
+         "liveStateReason":"system_extension_not_approved","esRoute":"fallback","esRouteReason":"es_not_approved",
+         "input":"fallback:es_not_approved","userExclusionCount":3,"userExclusionsUnreadable":false,
+         "userExclusions":[
+          {"kind":"teamID","value":"ABCDE12345","developerName":"Example Inc","addedAt":"2026-12-01T00:00:00Z"},
+          {"kind":"path","value":"/usr/local/bin/foo","addedAt":"2026-12-02T00:00:00Z"},
+          {"kind":"destination","value":"example.com:443","program":{"kind":"teamID","value":"ABCDE12345"},"addedAt":"2026-12-03T00:00:00Z"}]}
+        """
+        let e = try decode(GuardEntry.self, json)
+        XCTAssertEqual(e.liveStateReason, "system_extension_not_approved")
+        XCTAssertEqual(e.esRoute, "fallback")
+        XCTAssertEqual(e.input, "fallback:es_not_approved")
+        XCTAssertEqual(e.userExclusionCount, 3)
+        XCTAssertEqual(e.userExclusionsUnreadable, false)
+        XCTAssertEqual(e.userExclusions?.map(\.kind), ["teamID", "path", "destination"])
+        XCTAssertEqual(e.userExclusions?[0].developerName, "Example Inc")
+        XCTAssertNil(e.userExclusions?[1].developerName)
+        XCTAssertNil(e.userExclusions?[1].program)
+        XCTAssertEqual(e.userExclusions?[2].program?.value, "ABCDE12345")
+        // An app older than 2.4.0 sends none of it.
+        let older = try decode(GuardEntry.self, #"{"key":"beaconPeriodicityWatch","enabledInSettings":false}"#)
+        XCTAssertNil(older.userExclusions)
+        XCTAssertNil(older.userExclusionCount)
+        XCTAssertNil(older.liveStateReason)
+    }
+
+    func testGuardStatusDecodesFeedUpdatesPresetAndAgentCheck() throws {
+        let json = """
+        {"activeSecurityLevel":"open","activeSecurityLevelLabel":"Open","isCurrentNetworkTrusted":true,"guards":[],"caveats":[],
+         "feedUpdates":[{"feed":"linkGuardFeed","lastSuccessAt":"2026-12-08T00:00:00Z","lastError":"offline","lastErrorAt":"2026-12-09T00:00:00Z","stale":true}],
+         "preset":{"selected":"balanced","matches":"custom","lockedByLicense":false,"differsFromSelected":["sshGuard"]},
+         "agentCheck":{"lastDecisionAt":"2026-12-09T01:00:00Z","days":[{"day":"2026-12-09","allow":5,"ask":1,"deny":0}],"note":"n"}}
+        """
+        let s = try decode(GuardStatus.self, json)
+        XCTAssertEqual(s.feedUpdates?.first?.feed, "linkGuardFeed")
+        XCTAssertEqual(s.feedUpdates?.first?.stale, true)
+        XCTAssertEqual(s.preset?.matches, "custom")
+        XCTAssertEqual(s.preset?.differsFromSelected, ["sshGuard"])
+        XCTAssertEqual(s.agentCheck?.days.first?.ask, 1)
+        let legacy = try decode(GuardStatus.self, #"{"activeSecurityLevel":"open","activeSecurityLevelLabel":"Open","isCurrentNetworkTrusted":true,"guards":[],"caveats":[]}"#)
+        XCTAssertNil(legacy.feedUpdates)
+        XCTAssertNil(legacy.preset)
+        XCTAssertNil(legacy.agentCheck)
+    }
+
+    func testReaderHealthDecodesWhatTheScanCouldNotExamine() throws {
+        let json = """
+        {"source":"s","unreadable":false,"restarts":0,"gaps":0,"scopeLimited":true,"readLimited":"timeout","readLimitedAt":"2026-12-09T00:00:00Z",
+         "skippedSamples":[{"path":"/Users/x/a","reason":"permission_denied"}],"lastDropAt":"2026-12-08T00:00:00Z"}
+        """
+        let r = try decode(GuardReaderHealth.self, json)
+        XCTAssertEqual(r.scopeLimited, true)
+        XCTAssertEqual(r.readLimited, "timeout")
+        XCTAssertEqual(r.skippedSamples?.first?.reason, "permission_denied")
+        XCTAssertEqual(r.lastDropAt, "2026-12-08T00:00:00Z")
+    }
+
+    /// A damaged record is said so: an empty list must not read as "nothing happened".
+    func testStatusesDecodeTheUnreadableFlag() throws {
+        let b = try decode(BrowserCredentialWatchStatus.self, #"{"isEnabled":true,"recentEventsAvailable":true,"recentEvents":[],"unreadable":true,"unreadableMessage":"damaged"}"#)
+        XCTAssertEqual(b.unreadable, true)
+        XCTAssertEqual(b.unreadableMessage, "damaged")
+        let older = try decode(BrowserCredentialWatchStatus.self, #"{"isEnabled":true,"recentEventsAvailable":true,"recentEvents":[]}"#)
+        XCTAssertNil(older.unreadable)
+    }
+
     func testExecSearchAndProcessTreeDecode() throws {
         let recorder = #"{"enabledInSettings":true,"state":"running","stateLabel":"running","eventsRecorded":10,"eventsDropped":0,"malformedLines":0,"alertsRaised":1,"statusUpdatedAt":"2026-10-20T00:00:00Z"}"#
         let search = try decode(ExecSearch.self, """
